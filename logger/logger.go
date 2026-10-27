@@ -88,10 +88,6 @@ func ParseLevel(s string) (slog.Level, error) {
 	}
 }
 
-func SetLevel(l slog.Level) {
-	serveLevel.Set(l)
-}
-
 func Debug(args ...any) {
 	result := ""
 	for i, v := range args {
@@ -138,8 +134,4 @@ func Warn(args ...any) {
 		result = fmt.Sprintf("%s %v", result, v)
 	}
 	serverLogger.Warn(result)
-}
-
-func GetLogger() *slog.Logger {
-	return serverLogger
 }

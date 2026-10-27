@@ -1,17 +1,5 @@
 package hostinfo
 
-type DataOverview struct {
-	// 系统信息
-	Hostname  string `json:"hostname"`
-	OS        string `json:"os"`
-	Kernel    string `json:"kernel"`
-	Arch      string `json:"arch"`
-	StartTime uint64 `json:"startTime"`
-	RunTime   uint64 `json:"runTime"`
-
-	Disks []Disk `json:"disks"`
-}
-
 type Memory struct {
 	Total int64 `json:"total"`
 	Used  int64 `json:"used"`
@@ -42,9 +30,4 @@ type Disk struct {
 	Free       int64  `json:"free"`
 	FileSystem string `json:"fileSystem"`
 	MountPoint string `json:"mountPoint"`
-}
-
-type TrendsCount struct {
-	Day         string `json:"day" gorm:"column:day"`
-	CreateCount int64  `json:"createCount" gorm:"column:count"`
 }

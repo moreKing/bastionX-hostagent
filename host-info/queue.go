@@ -66,21 +66,6 @@ func (cq *CircularQueue) GetAll() []uint64 {
 	return result
 }
 
-func (cq *CircularQueue) Length() int {
-	return len(cq.data)
-}
-
-func (cq *CircularQueue) Count() int {
-	return cq.count
-}
-
 func (cq *CircularQueue) LastValue() uint64 {
 	return cq.data[(cq.next-1+len(cq.data))%len(cq.data)]
-}
-
-// Clear 清空队列
-func (cq *CircularQueue) Clear() {
-	cq.head = 0
-	cq.next = 0
-	cq.count = 0
 }

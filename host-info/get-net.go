@@ -68,12 +68,6 @@ type NetInfoTrends struct {
 	Transmit CircularQueue `json:"transmit"`
 }
 
-type NetInfoTrend struct {
-	Name     string `json:"name"`
-	Receive  []uint `json:"receive"`
-	Transmit []uint `json:"transmit"`
-}
-
 var lastTenMinuteNetInfo map[string]*NetInfoTrends = make(map[string]*NetInfoTrends)
 
 // 每1分钟获取一次网络信息

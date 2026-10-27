@@ -9,22 +9,17 @@ import (
 	hostinfo "host-agent/host-info"
 	"host-agent/logger"
 	"host-agent/router"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 )
 
-const defaultNetworkName = "bastionx-net"
-
 func main() {
 
 	port := flag.Int("port", conf.DEFAULT_PORT, "HTTP 服务监听端口")
 	logPath := flag.String("log-path", logger.DefaultLogPath, "日志输出目录")
 	logLevel := flag.String("log-level", "info", "日志级别：debug/info/warn/error")
-	networkName := flag.String("network", defaultNetworkName, "docker compose 自定义网络名称，监听其网关地址")
 	flag.Parse()
 
 	level, err := logger.ParseLevel(*logLevel)
@@ -45,40 +40,16 @@ func main() {
 
 	r := router.New()
 
-	// 等待 docker compose 创建自定义网络，监听网关地址，使容器内可访问本服务
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	gateway, err := waitForNetworkGateway(ctx, *networkName)
-	if err != nil {
-		logger.Error("等待 docker 网络失败: ", err)
-		return
-	}
-	logger.Info("获取到网络网关: ", *networkName, " -> ", gateway)
+	// 监听容器 start/stop，打印名称与网络信息
+	hostinfo.StartDockerEventWatcher(ctx)
 
-	addr := net.JoinHostPort(gateway, fmt.Sprintf("%d", *port))
-	logger.Info("HTTP 服务启动，监听:", addr)
+	// 启动时绑定全部 Docker 网关 + 127.0.0.1，之后不随网络变化自动调整
+	logger.Info("HTTP 服务准备监听全部 Docker 网络与 127.0.0.1，端口: ", *port)
+	listener := newMultiNetListener(*port, r)
+	listener.Run(ctx)
 
-	server := &http.Server{Addr: addr, Handler: r}
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- server.ListenAndServe()
-	}()
-
-	// 等待退出信号或服务启动失败；signal.NotifyContext 已接管 SIGINT/SIGTERM，
-	// 必须在此处消费 ctx.Done()，否则信号会被吞掉导致进程无法停止
-	select {
-	case <-ctx.Done():
-		logger.Info("收到退出信号，开始关闭服务")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			logger.Error("服务关闭失败: ", err)
-		}
-		logger.Info("服务已停止")
-	case err := <-errCh:
-		if err != nil && err != http.ErrServerClosed {
-			logger.Error("HTTP 服务启动失败: ", err)
-		}
-	}
+	logger.Info("服务已停止")
 }

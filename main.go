@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"host-agent/conf"
 	"host-agent/cron"
+	"host-agent/firewall"
 	hostinfo "host-agent/host-info"
 	"host-agent/logger"
 	"host-agent/router"
@@ -28,6 +29,11 @@ func main() {
 		return
 	}
 	logger.Init(*logPath, level)
+
+	// 初始化 nftables：仅创建 table inet bastionx-firewalld（已存在则跳过）
+	if err := firewall.Init(); err != nil {
+		logger.Error("防火墙初始化失败（不影响其它功能）: ", err)
+	}
 
 	logger.Debug("启动定时器")
 

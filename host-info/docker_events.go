@@ -3,6 +3,7 @@ package hostinfo
 import (
 	"context"
 	"fmt"
+	"host-agent/firewall"
 	"host-agent/logger"
 	"net/netip"
 	"strings"
@@ -54,7 +55,7 @@ func watchDockerEventsOnce(ctx context.Context) error {
 		)
 
 	result := cli.Events(ctx, client.EventsListOptions{Filters: filters})
-	logger.Info("Docker 容器事件流已连接，监听 start/stop/restart")
+	logger.Info("Docker 容器事件流已连接，监听 start/stop")
 
 	for {
 		select {
@@ -113,6 +114,9 @@ func handleContainerEvent(ctx context.Context, cli *client.Client, msg events.Me
 		"容器事件: %s | 名称: %s | 镜像: %s | 网络: %s",
 		action, name, image, networkInfo,
 	))
+
+	// 跟踪容器 IP 变化时更新防火墙规则
+	firewall.OnContainerEvent(name, action)
 }
 
 func formatContainerNetworks(ns *container.NetworkSettings) string {

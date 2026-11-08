@@ -21,6 +21,7 @@ func main() {
 	port := flag.Int("port", conf.DEFAULT_PORT, "HTTP 服务监听端口")
 	logPath := flag.String("log-path", logger.DefaultLogPath, "日志输出目录")
 	logLevel := flag.String("log-level", "info", "日志级别：debug/info/warn/error")
+	policyPath := flag.String("policy-path", firewall.DefaultPolicyPath, "防火墙策略 JSON 路径")
 	flag.Parse()
 
 	level, err := logger.ParseLevel(*logLevel)
@@ -30,7 +31,8 @@ func main() {
 	}
 	logger.Init(*logPath, level)
 
-	// 初始化 nftables：仅创建 table inet bastionx-firewalld（已存在则跳过）
+	// nftables：读策略 JSON（无文件用默认）→ 填模板 → 写入
+	firewall.SetPolicyPath(*policyPath)
 	if err := firewall.Init(); err != nil {
 		logger.Error("防火墙初始化失败（不影响其它功能）: ", err)
 	}

@@ -45,7 +45,7 @@ func TestGetSystemInfo(t *testing.T) {
 }
 
 func TestRestartContainer(t *testing.T) {
-	resp := decryptResponse(t, doRequest(t, http.MethodPost, "/restart/containter/not-exist-container"))
+	resp := decryptResponse(t, doRequest(t, http.MethodPost, "/restart/container/not-exist-container"))
 	// 本地通常无同名容器或无 docker 守护进程，应返回业务错误而非成功
 	if resp.Status != -1 {
 		t.Fatalf("期望 status -1，实际 %d", resp.Status)
@@ -60,7 +60,7 @@ func TestMethodNotAllowed(t *testing.T) {
 		method string
 		path   string
 	}{
-		{http.MethodGet, "/restart/containter/foo"},
+		{http.MethodGet, "/restart/container/foo"},
 		{http.MethodPost, "/get-system-info"},
 		{http.MethodPost, "/get-system-trends"},
 	}

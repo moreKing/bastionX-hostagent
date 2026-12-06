@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 700" width="1180" height="700" role="img" aria-label="hostagent 网络逻辑：XDP 单包授权 + nftables 防火墙">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#6b7280"/>
+    </marker>
+    <marker id="ar-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#c2410c"/>
+    </marker>
+    <marker id="ar-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#2563eb"/>
+    </marker>
+  </defs>
+
+  <rect width="1180" height="700" fill="#ffffff"/>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+    .gtitle { font-size: 12px; font-weight: 600; fill: #374151; }
+    .gsub   { font-size: 10px; fill: #6b7280; }
+    .ntitle { font-size: 12px; font-weight: 600; fill: #111827; }
+    .nsub   { font-size: 10.5px; fill: #4b5563; }
+    .warn   { font-size: 10.5px; fill: #b91c1c; }
+    .lbl    { font-size: 10px; fill: #6b7280; }
+    .lbl-o  { font-size: 10px; fill: #c2410c; }
+    .head   { font-size: 15px; font-weight: 600; fill: #111827; }
+    .headsub{ font-size: 10.5px; fill: #6b7280; }
+  </style>
+
+  <!-- ===== 标题 ===== -->
+  <text class="head" x="60" y="40">hostagent 网络逻辑</text>
+  <text class="headsub" x="60" y="60">一条报文先过 XDP（网卡层），再过 nftables（协议栈），最后到达服务；SPA 走旁路，不占数据通道。</text>
+
+  <!-- ===== 分组框 ===== -->
+  <rect x="60" y="150" width="176" height="340" rx="8" fill="#f8fafc" stroke="#dbe3ec" stroke-width="1.2"/>
+  <rect x="258" y="150" width="292" height="340" rx="8" fill="#f7faff" stroke="#d6e4f7" stroke-width="1.2"/>
+  <rect x="604" y="150" width="274" height="340" rx="8" fill="#fbf8ff" stroke="#e4daf6" stroke-width="1.2"/>
+  <rect x="908" y="150" width="246" height="340" rx="8" fill="#f6fbf8" stroke="#d5e9db" stroke-width="1.2"/>
+
+  <text class="gtitle" x="76" y="174">客户端</text>
+  <text class="gtitle" x="274" y="174">① XDP · 网卡 ingress</text>
+  <text class="gsub" x="274" y="191">先于协议栈、先于 DNAT，看到的是原始目的端口</text>
+  <text class="gtitle" x="620" y="174">② nftables · inet bastionx-firewalld</text>
+  <text class="gtitle" x="924" y="174">③ 服务</text>
+
+  <!-- ===== 连线（先画，节点覆盖其上） ===== -->
+  <!-- 业务客户端 → TCP 分支 -->
+  <path d="M220 266 H268" fill="none" stroke="#6b7280" stroke-width="1.4" marker-end="url(#ar)"/>
+  <!-- SPA 客户端 → SPA 分支 -->
+  <path d="M220 398 H268" fill="none" stroke="#6b7280" stroke-width="1.4" marker-end="url(#ar)"/>
+  <!-- TCP 分支 → nft raw -->
+  <path d="M534 266 H614" fill="none" stroke="#6b7280" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text class="lbl" x="542" y="259">放行</text>
+  <!-- raw → dnat -->
+  <path d="M741 284 V292" fill="none" stroke="#6b7280" stroke-width="1.4" marker-end="url(#ar)"/>
+  <!-- dnat → input/forward -->
+  <path d="M741 368 V376" fill="none" stroke="#6b7280" stroke-width="1.4" marker-end="url(#ar)"/>
+  <!-- input/forward → 服务总线 -->
+  <path d="M862 416 H886" fill="none" stroke="#6b7280" stroke-width="1.4"/>
+  <path d="M886 231 V447" fill="none" stroke="#6b7280" stroke-width="1.4"/>
+  <path d="M886 231 H918" fill="none" stroke="#6b7280" stroke-width="1.4" marker-end="url(#ar)"/>
+  <path d="M886 303 H918" fill="none" stroke="#6b7280" stroke-width="1.4" marker-end="url(#ar)"/>
+  <path d="M886 375 H918" fill="none" stroke="#6b7280" stroke-width="1.4" marker-end="url(#ar)"/>
+  <path d="M886 447 H918" fill="none" stroke="#6b7280" stroke-width="1.4" marker-end="url(#ar)"/>
+
+  <!-- SPA 分支 → hostagent（perfbuf 事件，虚线） -->
+  <path d="M534 398 H566 V536" fill="none" stroke="#c2410c" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ar-o)"/>
+  <text class="lbl-o" transform="rotate(-90 575 470)" x="575" y="470">perfbuf 事件</text>
+  <!-- hostagent → SPA 分支（写额度，虚线） -->
+  <path d="M330 536 V450" fill="none" stroke="#c2410c" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ar-o)"/>
+  <text class="lbl-o" x="338" y="500">写额度</text>
+  <!-- hostagent → SPA 客户端（OK 回包，虚线） -->
+  <path d="M258 588 H24 V398 H70" fill="none" stroke="#2563eb" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ar-b)"/>
+  <text class="lbl" x="34" y="578" fill="#2563eb">UDP OK 48B（egress）</text>
+
+  <!-- ===== 客户端节点 ===== -->
+  <rect x="76" y="231" width="144" height="70" rx="6" fill="#eef2f7" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text class="ntitle" x="90" y="255">业务客户端</text>
+  <text class="nsub" x="90" y="275">TCP SYN → 443 /</text>
+  <text class="nsub" x="90" y="291">22222 / 23389</text>
+
+  <rect x="76" y="363" width="144" height="70" rx="6" fill="#eef2f7" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text class="ntitle" x="90" y="387">SPA 客户端</text>
+  <text class="nsub" x="90" y="407">UDP 62222 · 先授权</text>
+
+  <!-- ===== XDP 节点 ===== -->
+  <rect x="274" y="206" width="260" height="120" rx="6" fill="#e8f1ff" stroke="#93b8e8" stroke-width="1.2"/>
+  <text class="ntitle" x="288" y="228">TCP 目的端口 ∈ 受保护列表</text>
+  <text class="nsub" x="288" y="250">trusted 源 IP → 直接放行</text>
+  <text class="nsub" x="288" y="268">纯 SYN → 需消费一个额度</text>
+  <text class="warn" x="288" y="286">无额度 → XDP_DROP（端口对外不可见）</text>
+  <text class="nsub" x="288" y="306">非 SYN / 已建连 → 放行</text>
+
+  <rect x="274" y="348" width="260" height="100" rx="6" fill="#e8f1ff" stroke="#93b8e8" stroke-width="1.2"/>
+  <text class="ntitle" x="288" y="370">UDP 目的端口 = SPA 端口</text>
+  <text class="nsub" x="288" y="392">magic · 版本 · ±30s · 限速≈3pps</text>
+  <text class="warn" x="288" y="410">不通过 → XDP_DROP</text>
+  <text class="nsub" x="288" y="428">通过 → 复制事件旁路，随后 DROP</text>
+
+  <!-- ===== nftables 节点 ===== -->
+  <rect x="620" y="226" width="242" height="58" rx="6" fill="#f4eeff" stroke="#b9a3e3" stroke-width="1.2"/>
+  <text class="ntitle" x="634" y="248">prerouting · raw</text>
+  <text class="nsub" x="634" y="268">全局黑白名单（比 DNAT 更早）</text>
+
+  <rect x="620" y="296" width="242" height="72" rx="6" fill="#f4eeff" stroke="#b9a3e3" stroke-width="1.2"/>
+  <text class="ntitle" x="634" y="318">prerouting · -100</text>
+  <text class="nsub" x="634" y="338">DNAT：443/80 → web</text>
+  <text class="nsub" x="634" y="356">22222 → tui，23389 → rdp</text>
+
+  <rect x="620" y="380" width="242" height="72" rx="6" fill="#f4eeff" stroke="#b9a3e3" stroke-width="1.2"/>
+  <text class="ntitle" x="634" y="402">input / forward · policy drop</text>
+  <text class="nsub" x="634" y="422">vmap 按源 IP：宿主机 → input</text>
+  <text class="nsub" x="634" y="440">容器 → forward，非物理网卡放行</text>
+
+  <!-- ===== 服务节点 ===== -->
+  <rect x="924" y="206" width="214" height="50" rx="6" fill="#eaf7ee" stroke="#96c9a8" stroke-width="1.2"/>
+  <text class="ntitle" x="938" y="228">宿主机 sshd</text>
+  <text class="nsub" x="938" y="246">:22 · 不受 SPA 保护</text>
+
+  <rect x="924" y="278" width="214" height="50" rx="6" fill="#eaf7ee" stroke="#96c9a8" stroke-width="1.2"/>
+  <text class="ntitle" x="938" y="300">bastionx-web</text>
+  <text class="nsub" x="938" y="318">:443 / :80 · 容器</text>
+
+  <rect x="924" y="350" width="214" height="50" rx="6" fill="#eaf7ee" stroke="#96c9a8" stroke-width="1.2"/>
+  <text class="ntitle" x="938" y="372">bastionx-tui-proxy</text>
+  <text class="nsub" x="938" y="390">:22222 · 容器</text>
+
+  <rect x="924" y="422" width="214" height="50" rx="6" fill="#eaf7ee" stroke="#96c9a8" stroke-width="1.2"/>
+  <text class="ntitle" x="938" y="444">bastionx-rdp-proxy</text>
+  <text class="nsub" x="938" y="462">:23389 · 容器</text>
+
+  <!-- ===== hostagent ===== -->
+  <rect x="258" y="536" width="620" height="96" rx="8" fill="#fff5e8" stroke="#e5b981" stroke-width="1.2"/>
+  <text class="ntitle" x="274" y="562">④ hostagent 用户态</text>
+  <text class="nsub" x="274" y="584">从 perfbuf 取 SPA 事件 → HMAC-SHA256 验签 · ±30s 时间窗 · nonce 防重放</text>
+  <text class="nsub" x="274" y="604">写 auth_table 额度 → 从同一 UDP 端口回 OK；同时下发 nftables 规则、按 enabled 启停 XDP</text>
+
+  <!-- ===== 图例 ===== -->
+  <path d="M60 654 H96" fill="none" stroke="#6b7280" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text class="lbl" x="104" y="658">数据流</text>
+  <path d="M180 654 H216" fill="none" stroke="#c2410c" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ar-o)"/>
+  <text class="lbl" x="224" y="658">控制 / 旁路</text>
+  <path d="M330 654 H366" fill="none" stroke="#2563eb" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ar-b)"/>
+  <text class="lbl" x="374" y="658">授权回包</text>
+  <text class="lbl" x="470" y="658">红字 = 该分支的丢弃结果</text>
+</svg>

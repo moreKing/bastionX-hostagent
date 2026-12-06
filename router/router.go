@@ -33,5 +33,11 @@ func New() *gin.Engine {
 	r.POST("/firewall/dnat", addDNat)
 	r.DELETE("/firewall/dnat/:position", deleteDNat)
 
+	// SPA 单包授权：配置读写与运行时状态。
+	// 启停由配置里的 enabled 驱动（PUT 配置即生效），不单独提供启停接口。
+	r.GET("/spa/config", getSPAConfig)
+	r.PUT("/spa/config", updateSPAConfig)
+	r.GET("/spa/status", getSPAStatus)
+
 	return r
 }

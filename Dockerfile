@@ -13,6 +13,8 @@ COPY . .
 
 # TARGETOS/TARGETARCH 由 buildx 自动注入；非 buildx 场景回退到构建机默认值
 # 例：交叉编译 amd64 -> docker build --build-arg TARGETARCH=amd64 .
+# SPA 的 BPF 字节码（spa/bpf/spa_bpf*.o）已随源码提交，构建阶段无需 clang；
+# 仅当改动 spa/bpf/spa_xdp.c 时，才需在带 clang 的环境执行 ./build.sh REGEN_BPF=1。
 ARG TARGETOS=linux
 ARG TARGETARCH
 RUN CGO_ENABLED=0 \

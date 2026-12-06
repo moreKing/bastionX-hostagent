@@ -1,2 +1,5 @@
 host-agent
 dist
+.mimocode
+.DS_Store
+__pycache__

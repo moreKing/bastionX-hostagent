@@ -6,7 +6,7 @@ After=network.target
 Type=simple
 User=root
 WorkingDirectory=/var/log/bastionx/agent
-ExecStart=/usr/local/bin/host-agent
+ExecStart=/usr/local/bin/host-agent -config /var/bastionx/agent/hostagent.conf
 
 # 1. 开启基础重启机制
 Restart=on-failure

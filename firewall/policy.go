@@ -1,8 +1,8 @@
 package firewall
 
 import (
-	"encoding/json"
 	"fmt"
+	"host-agent/conf"
 	"net"
 	"os"
 	"path/filepath"
@@ -10,8 +10,8 @@ import (
 	"sync"
 )
 
-// DefaultPolicyPath 策略 JSON 默认路径
-const DefaultPolicyPath = "/var/bastionx/agent/firewall-policy.json"
+// DefaultPolicyPath 配置文件默认路径（仅作文档参考；实际路径由启动参数 -config 必填）
+const DefaultPolicyPath = "/var/bastionx/agent/hostagent.conf"
 
 var policyPath = DefaultPolicyPath
 
@@ -51,24 +51,48 @@ type DNatPolicy struct {
 }
 
 type Policy struct {
+	Agent         conf.AgentConfig  `json:"agent"` // 进程运行参数（HTTP 端口/日志），存于 [agent] 段
 	ServiceConfig ServiceConfigBody `json:"serviceConfig"`
 	DNatPolicy    *[]DNatPolicy     `json:"dnatPolicy"`
+	SPA           *conf.SPAConfig   `json:"spa,omitempty"` // SPA 单包授权配置（与 nft 策略共用同一份文件）
 }
 
 // ---- 全局实例 ----
 
-// SetPolicyPath 覆盖策略 JSON 路径（需在 Init 前调用）
+// SetPolicyPath 覆盖配置文件路径（需在 LoadPolicy/Init 前调用）。
+// Save() 回写的就是这个路径，因此启动时必须设置。
 func SetPolicyPath(p string) {
 	if p != "" {
 		policyPath = p
 	}
 }
 
-// InitPolicy 从文件读入当前策略（失败用默认）
-func InitPolicy() {
-	p := loadFromFile()
+// LoadPolicy 读取并解析配置文件（[agent]/[service]/[spa]/[dnat.N]）。
+//
+// 文件不存在或格式错误一律返回 error，不做静默降级：配置写错时若回退到
+// DefaultPolicy，会把防火墙规则重置成默认值（可能直接锁死 SSH），
+// 让启动失败远比带着错误规则运行安全。
+func LoadPolicy(path string) (Policy, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return DefaultPolicy(), fmt.Errorf("读取配置文件 %s: %w", path, err)
+	}
+	p, err := unmarshalPolicyINI(data)
+	if err != nil {
+		return DefaultPolicy(), fmt.Errorf("解析配置文件 %s: %w", path, err)
+	}
+	p.fillDefaults()
+	if err := p.Agent.Validate(); err != nil {
+		return p, fmt.Errorf("配置文件 %s: %w", path, err)
+	}
+	return p, nil
+}
+
+// SetCurrentPolicy 把已解析的配置装入内存（main 在 LoadPolicy 后调用）。
+func SetCurrentPolicy(p Policy) {
 	policyMu.Lock()
-	currentPolicy = &p
+	cp := p
+	currentPolicy = &cp
 	policyMu.Unlock()
 }
 
@@ -92,6 +116,7 @@ func DefaultPolicy() Policy {
 	denyFirst := accessBody{Mode: "deny-first"}
 
 	return Policy{
+		Agent: conf.DefaultAgentConfig(),
 		ServiceConfig: ServiceConfigBody{
 			SSHPort:        &sshPort,
 			SSHEnabled:     &sshEnabled,
@@ -110,6 +135,12 @@ func DefaultPolicy() Policy {
 
 // fillDefaults 补齐空字段
 func (p *Policy) fillDefaults() {
+	p.Agent.Normalize()
+	if p.SPA == nil {
+		def := conf.DefaultSPAConfig()
+		p.SPA = &def
+	}
+	p.SPA.Normalize()
 	d := DefaultPolicy()
 	if p.ServiceConfig.SSHPort == nil {
 		p.ServiceConfig.SSHPort = d.ServiceConfig.SSHPort
@@ -167,9 +198,10 @@ func (p Policy) Validate() error {
 	return validateAccess("rdpProxyAccess", sc.RDPProxyAccess)
 }
 
-// Save 写入 JSON 文件
+// Save 以 INI 格式写入配置文件。文件已存在时在原有内容上就地更新，
+// 保留人工维护的注释、空行与段顺序（见 mergePolicyINI）；文件不存在才按模板生成。
 func (p Policy) Save() error {
-	data, err := json.MarshalIndent(p, "", "  ")
+	data, err := p.encodeINI()
 	if err != nil {
 		return err
 	}
@@ -181,6 +213,19 @@ func (p Policy) Save() error {
 		return err
 	}
 	return os.Rename(tmp, policyPath)
+}
+
+// encodeINI 生成要落盘的 INI 文本：优先在现有文件上合并（保住注释），
+// 文件不存在时退回模板。现有文件解析失败则直接报错，不静默覆盖人工内容。
+func (p Policy) encodeINI() ([]byte, error) {
+	raw, err := os.ReadFile(policyPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return marshalPolicyINI(p)
+		}
+		return nil, fmt.Errorf("读取配置文件失败: %w", err)
+	}
+	return mergePolicyINI(raw, p)
 }
 
 // Apply 生成 nft 脚本并写入内核
@@ -266,20 +311,7 @@ func UpdateServiceConfig(sc ServiceConfigBody) error {
 	return Current().UpdateServiceConfig(sc)
 }
 
-// ---- 内部：文件 / 校验 / 渲染辅助 ----
-
-func loadFromFile() Policy {
-	data, err := os.ReadFile(policyPath)
-	if err != nil {
-		return DefaultPolicy()
-	}
-	var p Policy
-	if err := json.Unmarshal(data, &p); err != nil {
-		return DefaultPolicy()
-	}
-	p.fillDefaults()
-	return p
-}
+// ---- 内部：校验 / 渲染辅助 ----
 
 func validatePort(name string, p *int, required bool) error {
 	if p == nil {

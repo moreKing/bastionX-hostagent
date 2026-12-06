@@ -1,7 +1,7 @@
 // Package firewall：
 //  1. bastionxFirewalldTemplate — 根表，只建默认结构，%s 填物理网卡
-//  2. 策略存 JSON（默认 /var/bastionx/agent/firewall-policy.json），
-//     启动读取；无文件则用 DefaultPolicy，再填 bastionxFirewalldDefaultTemplate
+//  2. 策略存 INI（路径由启动参数 -config 必填），由 main 调 LoadPolicy 读入，
+//     再按内存中的策略填 bastionxFirewalldDefaultTemplate
 package firewall
 
 import (
@@ -13,7 +13,7 @@ import (
 
 const TableName = "bastionx-firewalld"
 
-// Init：加载策略 JSON → 生成规则 → applyChainRules（删表 + 根表 + 导入链规则）
+// Init：加载策略 INI → 生成规则 → applyChainRules（删表 + 根表 + 导入链规则）
 func Init() error {
 	if !nftAvailable() {
 		return fmt.Errorf("nft 命令不可用")
@@ -25,11 +25,10 @@ func Init() error {
 	}
 	logger.Debug("容器 IP: ", ContainerIPs())
 
-	// 初始化：读配置到内存变量，再按该变量生成规则
-	InitPolicy()
+	// 策略已由调用方（main）在 LoadPolicy 后装入内存，这里只按内存中的策略生成规则
 	policy := Current()
 	rules := policy.RenderScript()
-	logger.Debug("策略 JSON: ", policyPath)
+	logger.Debug("配置文件: ", policyPath)
 
 	if err := applyChainRules(rules); err != nil {
 		return fmt.Errorf("写入链规则失败: %w", err)

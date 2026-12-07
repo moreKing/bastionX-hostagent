@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"testing"
+	"time"
 
 	"host-agent/spa/bpf"
 )
@@ -115,6 +116,97 @@ func TestXDPGrantQuota(t *testing.T) {
 	}
 	if retval != xdpPass {
 		t.Errorf("未受保护端口应 PASS，实际 %d", retval)
+	}
+}
+
+// seedAuth 手工写一组额度：seq 从 1 到 len(expires)，每个额度的过期时间由
+// expires 指定（unix 纳秒，与 verify.go 的写法一致）。用于绕过 SPA 报文，
+// 直接构造"已过期/未过期"的授权状态。
+func seedAuth(t *testing.T, objs *bpf.SpaObjects, src [16]byte, port uint16, expires []uint64) {
+	t.Helper()
+	fk := bpf.SpaFlowKey{Ip: bpf.SpaAddr{V6: src}, Port: uint32(port)}
+	min, max := uint64(1), uint64(len(expires))
+	if err := objs.CursorTable.Put(&fk, &min); err != nil {
+		t.Fatalf("写 cursor_table: %v", err)
+	}
+	if err := objs.CounterTable.Put(&fk, &max); err != nil {
+		t.Fatalf("写 counter_table: %v", err)
+	}
+	for i, ns := range expires {
+		ak := bpf.SpaAuthKey{Ip: bpf.SpaAddr{V6: src}, Port: uint32(port), Seq: uint64(i + 1)}
+		ae := bpf.SpaAuthEntry{ExpireNs: ns}
+		if err := objs.AuthTable.Put(&ak, &ae); err != nil {
+			t.Fatalf("写 auth_table seq=%d: %v", i+1, err)
+		}
+	}
+}
+
+// TestXDPAuthExpiry 验证额度到期后不再放行。
+//
+// 回归点：XDP 的 consume_auth 曾直接用 bpf_ktime_get_ns()（CLOCK_MONOTONIC，
+// 开机以来）去比用户态写的 expire_ns（time.Now().UnixNano()，unix 纪元）。
+// 单调时钟跑几天也只有 1e14，远小于 unix 的 1.7e18，过期判断永远不成立，
+// 表现为 rdp 端口一次拨号之后可以无限次连接、再也不关闭。
+func TestXDPAuthExpiry(t *testing.T) {
+	if os.Getenv("SPA_BPF_TEST") == "" {
+		t.Skip("需要 BPF 权限，设 SPA_BPF_TEST=1 并在 root/--privileged 下运行")
+	}
+
+	objs := &bpf.SpaObjects{}
+	if err := bpf.LoadSpaObjects(objs, nil); err != nil {
+		t.Fatalf("加载 BPF 失败: %v", err)
+	}
+	defer objs.Close()
+
+	port := uint16(3389)
+	one := uint8(1)
+	if err := objs.ProtectedPorts.Put(&port, &one); err != nil {
+		t.Fatalf("写 protected_ports: %v", err)
+	}
+	// consume_auth 依赖 time_offset 把单调时钟换算成 realtime
+	off, err := clockOffsetNS()
+	if err != nil {
+		t.Fatalf("计算时间偏移: %v", err)
+	}
+	zero := uint32(0)
+	if err := objs.TimeOffset.Put(&zero, &bpf.SpaTimeOff{OffNs: off}); err != nil {
+		t.Fatalf("写 time_offset: %v", err)
+	}
+
+	src := toBPFAddr(net.ParseIP("10.211.55.41"))
+	pkt := synPacket(src, port)
+	runOnce := func() uint32 {
+		retval, _, err := objs.SpaXdp.Test(pkt)
+		if err != nil {
+			t.Fatalf("PROG_TEST_RUN 失败: %v", err)
+		}
+		return retval
+	}
+	now := time.Now()
+	past := uint64(now.Add(-time.Hour).UnixNano())
+	future := uint64(now.Add(allowSeconds * time.Second).UnixNano())
+
+	// 1) 全部过期：必须丢，且过期记录被清掉
+	seedAuth(t, objs, src, port, []uint64{past, past, past})
+	if got := runOnce(); got != xdpDrop {
+		t.Errorf("额度已过期应当 DROP，实际 %d", got)
+	}
+	ak := bpf.SpaAuthKey{Ip: bpf.SpaAddr{V6: src}, Port: uint32(port), Seq: 1}
+	var ae bpf.SpaAuthEntry
+	if err := objs.AuthTable.Lookup(&ak, &ae); err == nil {
+		t.Errorf("过期额度应被清除，实际仍在 auth_table")
+	}
+
+	// 2) 前面过期、后面仍有效：跳过过期项后必须放行
+	seedAuth(t, objs, src, port, []uint64{past, past, future})
+	if got := runOnce(); got != xdpPass {
+		t.Errorf("窗口内还有有效额度时应 PASS，实际 %d", got)
+	}
+
+	// 3) 全部有效：放行
+	seedAuth(t, objs, src, port, []uint64{future})
+	if got := runOnce(); got != xdpPass {
+		t.Errorf("有效额度应 PASS，实际 %d", got)
 	}
 }
 

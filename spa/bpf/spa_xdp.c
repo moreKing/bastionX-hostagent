@@ -201,7 +201,16 @@ static __always_inline int consume_auth(struct addr *ip, __u32 port)
     if (*min > *max)
         return 0;
 
-    __u64 now = bpf_ktime_get_ns();
+    // 授权记录的 expire_ns 由用户态按 CLOCK_REALTIME 写成 unix 纳秒，
+    // 而 bpf_ktime_get_ns() 是 CLOCK_MONOTONIC（开机以来）。两者直接比较
+    // 永远是"未过期"：开机几天也只有 1e14，远小于 unix 的 1.7e18，
+    // 表现为 SPA 打开过的端口再也不关闭。这里用 time_offset 换算到
+    // realtime 再比，与 prefilter 的时间戳校验同一套口径。
+    __u32 tz = 0;
+    struct time_off *off = bpf_map_lookup_elem(&time_offset, &tz);
+    if (!off)
+        return 0;                       // 拿不到偏移就 fail-closed
+    __u64 now = (__u64)((__s64)bpf_ktime_get_ns() + off->off_ns);
     struct auth_key ak = { .ip = *ip, .port = port, .seq = 0 };
 
 #pragma unroll

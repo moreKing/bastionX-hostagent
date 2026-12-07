@@ -25,7 +25,7 @@
 
 3. **服务**：宿主机 sshd 留在本机；web / tui-proxy / rdp-proxy 跑在容器里，靠 DNAT + forward 进入。
 
-4. **hostagent 用户态**：从 perfbuf 取 SPA 事件，验签通过后写 `auth_table`（web 端口一次写 6 个额度，其余 1 个），再从同一 UDP 端口回 OK。OK 是 egress，不经过 XDP。
+4. **hostagent 用户态**：从 perfbuf 取 SPA 事件，验签通过后写 `auth_table`（web 端口一次写 6 个额度，rdp 端口 10 个，其余 1 个），再从同一 UDP 端口回 OK。OK 是 egress，不经过 XDP。
 
 ### 两条防线是叠加的，不是二选一
 
@@ -42,7 +42,7 @@
 | 443 | web 容器 | 是，一次 6 个额度 | `web_policy` |
 | 80 | web 容器 | 否 | `web_policy` |
 | 22222 | tui-proxy 容器 | 是，一次 1 个额度 | `ssh_proxy_policy` |
-| 23389 | rdp-proxy 容器 | 是，一次 1 个额度 | `rdp_proxy_policy` |
+| 23389 | rdp-proxy 容器 | 是，一次 10 个额度 | `rdp_proxy_policy` |
 | 22 | 宿主机 sshd | 否 | `ssh_policy` |
 | `[agent] httpPort` | hostagent HTTP API | 否 | 仅非物理网卡放行（模板另放行 9527） |
 

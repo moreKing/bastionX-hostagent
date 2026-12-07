@@ -1,11 +1,24 @@
 package firewall
 
-// 根表：只创建默认结构（set / 基础链骨架），%s 填物理网卡
+// 本文件把 nft 结构分成两组，二者的生命周期完全不同：
+//
+//	 1. bastionxFirewalldTemplate —— 不随策略变化的部分：4 个 ACL set（白/黑名单，
+//	    线上可能存几千到几万条）、物理网卡集合，以及 prerouting-filter / postrouting
+//	    两条固定链。只在表不存在时创建一次（ensureTable），之后任何策略变更都不删除、
+//	    不重建。重建表会把 ACL set 元素一起清掉，需要全量重灌。
+//
+//	 2. bastionxFirewalldDefaultTemplate —— 随策略变化的部分：DNAT / input / forward
+//	    三条 base chain 与 4 个 ACL vmap。策略变更时三条链整链重建
+//	    （delete chain + add chain），vmap 只 flush 元素、对象保留；
+//	    全部放在同一个 nft batch 内，由内核作为单个事务提交，不存在规则空窗。
+
+// 根表：只创建固定结构与 ACL set（元素由 LoadIPsToNft 灌入）。
+// %s 填整行 elements——没有物理网卡时必须留空，nft 不接受 elements = { }。
 var bastionxFirewalldTemplate = `
 table inet bastionx-firewalld {
 	set bastionx-phys-if {
 		type ifname
-        elements = { %s }
+		%s
 	}
 
 	set bastionx-whitelist {
@@ -41,8 +54,8 @@ table inet bastionx-firewalld {
 }
 `
 
-// 根表内各链的具体规则；配置文件缺省时用这份
-// tcp dport 22 ip saddr vmap @ssh_policy
+// 策略链：整链替换的对象。占位符顺序为
+// web:443、web:80、tui:22222、rdp:23389、input 的 ssh 规则、forward 的 4 条放通。
 var bastionxFirewalldDefaultTemplate = `
 table inet bastionx-firewalld {
 	chain bastionx-dnat {
@@ -62,7 +75,6 @@ table inet bastionx-firewalld {
 		type filter hook input priority 0; policy drop;
 		ct state established,related accept
 		iifname != @bastionx-phys-if accept
-		tcp dport 9527 accept
 		%s
 	}
 

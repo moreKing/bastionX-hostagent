@@ -91,6 +91,8 @@ func main() {
 
 	// 监听容器 start/stop，打印名称与网络信息
 	hostinfo.StartDockerEventWatcher(ctx)
+	// 事件流之外的兜底：周期核对容器 IP，事件丢失或事件流卡住时也能收敛 DNAT
+	hostinfo.StartDockerReconciler(ctx, 30*time.Second)
 
 	// 启动时绑定全部 Docker 网关 + 127.0.0.1，之后不随网络变化自动调整
 	logger.Info("HTTP 服务准备监听全部 Docker 网络与 127.0.0.1，端口: ", cfg.Agent.HTTPPort)

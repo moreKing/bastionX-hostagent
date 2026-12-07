@@ -228,11 +228,13 @@ func (p Policy) encodeINI() ([]byte, error) {
 	return mergePolicyINI(raw, p)
 }
 
-// Apply 生成 nft 脚本并写入内核
+// Apply 生成 nft 脚本并写入内核。
+// 只替换策略链（DNAT / input / forward 与 4 个 ACL map），
+// 表、ACL set 和固定链保持原样——ACL 可能有上万条元素，不能因改端口而重灌。
 func (p Policy) Apply() error {
 	_, _ = RefreshContainerIPs()
 	rules := p.RenderScript()
-	if err := applyChainRules(rules); err != nil {
+	if err := applyPolicyChains(rules); err != nil {
 		return fmt.Errorf("写入链规则失败: %w", err)
 	}
 	SetLastScript(rules)
@@ -262,7 +264,9 @@ func (p Policy) UpdateServiceConfig(sc ServiceConfigBody) error {
 	return p.Apply()
 }
 
-// RenderScript 用策略填充模板生成 nft 脚本
+// RenderScript 用策略填充模板，生成「策略链部分」的 nft 脚本。
+// 返回的文本含 chain/map 定义，由 applyPolicyChains 解析后整链替换；
+// 不含表、ACL set 与 prerouting-filter / postrouting（那部分永不重建）。
 func (p Policy) RenderScript() string {
 	sc := p.ServiceConfig
 	sshPort := intOr(sc.SSHPort, 22)

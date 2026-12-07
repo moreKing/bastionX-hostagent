@@ -84,7 +84,11 @@ type ipRow struct {
 	IP string
 }
 
-// LoadIPsToNft 启动时分批写入 nft set（v4/v6 分开，每批 1000）
+// LoadIPsToNft 启动时与 SQLite 对账：按 set 逐组「清空 + 分批写入」（v4/v6 分开）。
+//
+// 策略变更不再重建表，set 里的元素会跨运行保留，因此启动时必须先清空再灌，
+// 否则库里已经删除的记录会一直留在内核里。清空与该 set 的第一批写入放在
+// 同一个 nft batch 内提交，避免出现集合为空的瞬间（黑名单空窗等于放通）。
 func LoadIPsToNft() error {
 	db, err := openIPDB()
 	if err != nil {
@@ -105,6 +109,7 @@ func LoadIPsToNft() error {
 	for _, j := range jobs {
 		var lastID uint
 		total := 0
+		flushed := false
 		for {
 			var rows []ipRow
 			if err := db.Table(j.table).
@@ -124,14 +129,19 @@ func LoadIPsToNft() error {
 				}
 			}
 
-			if len(ips) > 0 {
-				script := fmt.Sprintf("add element inet %s %s { %s }\n",
-					TableName, j.set, strings.Join(ips, ", "))
-				if err := runNft(script); err != nil {
-					return fmt.Errorf("add element %s: %w", j.set, err)
-				}
-				total += len(ips)
+			var script strings.Builder
+			if !flushed {
+				script.WriteString(fmt.Sprintf("flush set inet %s %s\n", TableName, j.set))
+				flushed = true
 			}
+			if len(ips) > 0 {
+				script.WriteString(fmt.Sprintf("add element inet %s %s { %s }\n",
+					TableName, j.set, strings.Join(ips, ", ")))
+			}
+			if err := runNft(script.String()); err != nil {
+				return fmt.Errorf("写入 set %s: %w", j.set, err)
+			}
+			total += len(ips)
 
 			if len(rows) < ipBatchSize {
 				break

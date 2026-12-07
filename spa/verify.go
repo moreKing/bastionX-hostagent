@@ -53,6 +53,8 @@ func (c *nonceCache) check(nonce uint64) bool {
 
 // buildQuota 计算每个受保护端口的放行额度（一次 SPA 放行几个 SYN）。
 // 只有受保护的端口才出现在结果里：web 端口给 webGrantCount，其余 1。
+// RDP 端口也是 1 —— 它连接阶段的多次 SYN 由 XDP 的五元组缓存接管，
+// 不靠额度堆（见 spa_xdp.c 的 rdp_flow_allow）。
 func buildQuota(ports, webPorts []uint16) map[uint16]int {
 	quota := make(map[uint16]int, len(ports))
 	for _, p := range ports {

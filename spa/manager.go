@@ -339,6 +339,16 @@ func (m *Manager) setupMaps(cfg conf.SPAConfig, ports []uint16) error {
 			return fmt.Errorf("写 protected_ports %d: %w", p, err)
 		}
 	}
+	// RDP 端口单独标记：走「五元组 + 30s」放行，而不是按次数发额度。
+	// 解析失败不阻断启动 —— rdp 未被保护时该端口本就不在 protected_ports 里，
+	// XDP 会直接 PASS，标记与否都没有影响。
+	if rdpPorts, err := firewall.ResolveServicePorts([]string{conf.SPAServiceRDPProxy}); err == nil {
+		for _, p := range rdpPorts {
+			if err := objs.RdpPorts.Put(&p, &one); err != nil {
+				return fmt.Errorf("写 rdp_ports %d: %w", p, err)
+			}
+		}
+	}
 	// SPA UDP 端口（index 0）
 	zero := uint32(0)
 	if err := objs.SpaUdpPort.Put(&zero, &cfg.UDPPort); err != nil {

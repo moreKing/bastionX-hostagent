@@ -37,6 +37,18 @@ type SpaFlowKey struct {
 	Port uint32
 }
 
+type SpaRdpEntry struct {
+	_        structs.HostLayout
+	ExpireNs uint64
+}
+
+type SpaRdpKey struct {
+	_     structs.HostLayout
+	Ip    SpaAddr
+	Sport uint32
+	Dport uint32
+}
+
 type SpaTimeOff struct {
 	_     structs.HostLayout
 	OffNs int64
@@ -52,6 +64,8 @@ const (
 	SpaMapEvents         = "events"
 	SpaMapProtectedPorts = "protected_ports"
 	SpaMapRateTable      = "rate_table"
+	SpaMapRdpFlowTable   = "rdp_flow_table"
+	SpaMapRdpPorts       = "rdp_ports"
 	SpaMapSpaUdpPort     = "spa_udp_port"
 	SpaMapTimeOffset     = "time_offset"
 	SpaMapTrusted        = "trusted"
@@ -113,6 +127,8 @@ type SpaMapSpecs struct {
 	Events         *ebpf.MapSpec `ebpf:"events"`
 	ProtectedPorts *ebpf.MapSpec `ebpf:"protected_ports"`
 	RateTable      *ebpf.MapSpec `ebpf:"rate_table"`
+	RdpFlowTable   *ebpf.MapSpec `ebpf:"rdp_flow_table"`
+	RdpPorts       *ebpf.MapSpec `ebpf:"rdp_ports"`
 	SpaUdpPort     *ebpf.MapSpec `ebpf:"spa_udp_port"`
 	TimeOffset     *ebpf.MapSpec `ebpf:"time_offset"`
 	Trusted        *ebpf.MapSpec `ebpf:"trusted"`
@@ -150,6 +166,8 @@ type SpaMaps struct {
 	Events         *ebpf.Map `ebpf:"events"`
 	ProtectedPorts *ebpf.Map `ebpf:"protected_ports"`
 	RateTable      *ebpf.Map `ebpf:"rate_table"`
+	RdpFlowTable   *ebpf.Map `ebpf:"rdp_flow_table"`
+	RdpPorts       *ebpf.Map `ebpf:"rdp_ports"`
 	SpaUdpPort     *ebpf.Map `ebpf:"spa_udp_port"`
 	TimeOffset     *ebpf.Map `ebpf:"time_offset"`
 	Trusted        *ebpf.Map `ebpf:"trusted"`
@@ -163,6 +181,8 @@ func (m *SpaMaps) Close() error {
 		m.Events,
 		m.ProtectedPorts,
 		m.RateTable,
+		m.RdpFlowTable,
+		m.RdpPorts,
 		m.SpaUdpPort,
 		m.TimeOffset,
 		m.Trusted,

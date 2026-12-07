@@ -22,6 +22,9 @@
 #define SKEW_NS     (30ULL * 1000000000ULL)
 #define RATE_NS     (333000000ULL)   // 每 IP 每秒约 3 个候选包
 #define MAX_CONSUME 8
+// RDP 连接阶段的放行窗口：首个 SYN 通过后，同五元组的 SYN 在 30s 内
+// 直接放行（mstsc 会反复重传 SYN，也可能在窗口内重建连接）。
+#define RDP_FLOW_NS (30ULL * 1000000000ULL)
 
 #ifndef ETH_P_IP
 #define ETH_P_IP     0x0800
@@ -121,6 +124,33 @@ struct {
     __type(key, __u16);            // 主机序 TCP 端口
     __type(value, __u8);
 } protected_ports SEC(".maps");    // 需要 SPA 授权的端口，其余 PASS 给 nftables
+
+// 走「五元组 + 超时」放行策略的端口（当前只有 RDP）。
+// RDP 客户端在连接阶段会连续发起多个 SYN（重传、协商失败重建），
+// 每次都要用户态发 SPA 不现实，所以单独给一层连接级缓存。
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 32);
+    __type(key, __u16);            // 主机序 TCP 端口
+    __type(value, __u8);
+} rdp_ports SEC(".maps");
+
+// 五元组放行缓存：源地址 + 源端口 + 目标端口（目的地址即本机，隐含）。
+// value 是过期时刻（monotonic ns）。用 LRU 防止异常流量把 map 撑满。
+struct rdp_key {
+    struct addr ip;
+    __u32 sport;
+    __u32 dport;
+};
+struct rdp_entry {
+    __u64 expire_ns;
+};
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, 16384);
+    __type(key, struct rdp_key);
+    __type(value, struct rdp_entry);
+} rdp_flow_table SEC(".maps");
 
 // SPA 接收 UDP 端口（主机序，用户态从配置写），只留一个
 struct {
@@ -230,6 +260,32 @@ static __always_inline int consume_auth(struct addr *ip, __u32 port)
     return 0;
 }
 
+// rdp_flow_allow 处理走五元组缓存的端口（RDP）上的 SYN：
+//   - 五元组在缓存里且未过期 → 放行，不消耗额度；
+//   - 否则消费一次额度，成功则记下五元组（now + RDP_FLOW_NS）后放行；
+//   - 额度不足 → 丢弃，等客户端重新发 SPA。
+// 这样首个 SYN 之后，同一连接的 SYN 重传不再需要额度，而 30s 窗口外
+// 的新连接必须重新授权，敞口有限。
+static __always_inline int rdp_flow_allow(struct addr *ip, __u16 sport, __u16 dport)
+{
+    struct rdp_key k = { .ip = *ip, .sport = sport, .dport = dport };
+    __u64 now = bpf_ktime_get_ns();
+
+    struct rdp_entry *e = bpf_map_lookup_elem(&rdp_flow_table, &k);
+    if (e) {
+        if (now <= e->expire_ns)
+            return 1;
+        bpf_map_delete_elem(&rdp_flow_table, &k);   // 过期项顺手清掉
+    }
+
+    if (!consume_auth(ip, dport))
+        return 0;
+
+    struct rdp_entry ne = { .expire_ns = now + RDP_FLOW_NS };
+    bpf_map_update_elem(&rdp_flow_table, &k, &ne, BPF_ANY);
+    return 1;
+}
+
 SEC("xdp")
 int spa_xdp(struct xdp_md *ctx)
 {
@@ -325,8 +381,16 @@ int spa_xdp(struct xdp_md *ctx)
             return XDP_PASS;
 
         // 只拦新建连接：纯 SYN 无授权则 DROP；其余（含已建立连接）一律放行
-        if (tcp->syn && !tcp->ack && !consume_auth(&src, dport))
-            return XDP_DROP;
+        if (tcp->syn && !tcp->ack) {
+            // RDP 走五元组缓存：同连接 30s 内可反复 SYN，不重复消耗额度
+            if (bpf_map_lookup_elem(&rdp_ports, &dport)) {
+                if (!rdp_flow_allow(&src, bpf_ntohs(tcp->source), dport))
+                    return XDP_DROP;
+                return XDP_PASS;
+            }
+            if (!consume_auth(&src, dport))
+                return XDP_DROP;
+        }
         return XDP_PASS;
     }
 

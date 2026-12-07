@@ -118,12 +118,9 @@ func TestXDPGrantQuota(t *testing.T) {
 	}
 }
 
-// TestXDPRdpFlowCache 验证 RDP 端口的「五元组 + 30s」放行策略：
-//   - 首个 SYN 消费一次额度并写入五元组缓存；
-//   - 同五元组的后续 SYN 在窗口内直接放行，不再消耗额度；
-//   - 换个源端口就是新五元组，没有额度必须丢弃；
-//   - 缓存过期后同五元组同样要重新授权。
-func TestXDPRdpFlowCache(t *testing.T) {
+// TestXDPRdpQuota 验证 RDP 端口按次数发额度（和 web 同一套逻辑，只是次数 10）。
+// mstsc 在建连阶段会连发多个 SYN（重传、协商失败重建），一次授权要扛得住这段。
+func TestXDPRdpQuota(t *testing.T) {
 	if os.Getenv("SPA_BPF_TEST") == "" {
 		t.Skip("需要 BPF 权限，设 SPA_BPF_TEST=1 并在 root/--privileged 下运行")
 	}
@@ -139,20 +136,18 @@ func TestXDPRdpFlowCache(t *testing.T) {
 	if err := objs.ProtectedPorts.Put(&rdpPort, &one); err != nil {
 		t.Fatalf("写 protected_ports: %v", err)
 	}
-	if err := objs.RdpPorts.Put(&rdpPort, &one); err != nil {
-		t.Fatalf("写 rdp_ports: %v", err)
+
+	// 额度必须由 buildQuota 真正算出来 10 个，这里顺带覆盖端口分类逻辑
+	quota := buildQuota([]uint16{rdpPort}, nil, []uint16{rdpPort})
+	if quota[rdpPort] != rdpGrantCount {
+		t.Fatalf("rdp 端口额度应为 %d，实际 %d", rdpGrantCount, quota[rdpPort])
 	}
 
-	// RDP 只给 1 个额度：能否扛住多次 SYN 全靠五元组缓存
-	v := &verifier{
-		objs:  objs,
-		quota: map[uint16]int{3389: 1},
-		logf:  t.Logf,
-	}
+	v := &verifier{objs: objs, quota: quota, logf: t.Logf}
 	src := toBPFAddr(net.ParseIP("10.211.55.31"))
+	pkt := synPacket(src, rdpPort)
 
-	run := func(sport uint16, n int) (pass, drop int) {
-		pkt := synPacketFrom(src, sport, 3389)
+	run := func(n int) (pass, drop int) {
 		for i := 0; i < n; i++ {
 			retval, _, err := objs.SpaXdp.Test(pkt)
 			if err != nil {
@@ -170,43 +165,22 @@ func TestXDPRdpFlowCache(t *testing.T) {
 		return
 	}
 
-	if got := v.grant(src, 3389); got != 1 {
-		t.Fatalf("grant 应写 1 条，实际 %d", got)
+	if got := v.grant(src, rdpPort); got != rdpGrantCount {
+		t.Fatalf("grant 应写 %d 条，实际 %d", rdpGrantCount, got)
+	}
+	pass, drop := run(rdpGrantCount + 1)
+	t.Logf("第 1 次 SPA 后连发 %d 个 SYN：pass=%d drop=%d", rdpGrantCount+1, pass, drop)
+	if pass != rdpGrantCount || drop != 1 {
+		t.Errorf("期望 %d 通 1 丢，实际 pass=%d drop=%d", rdpGrantCount, pass, drop)
 	}
 
-	// 同一五元组的 SYN 重传：全放行，且只花掉那 1 个额度
-	pass, drop := run(50000, 4)
-	t.Logf("同五元组连发 4 个 SYN：pass=%d drop=%d", pass, drop)
-	if pass != 4 || drop != 0 {
-		t.Errorf("同五元组应全部放行，实际 pass=%d drop=%d", pass, drop)
+	// 用完后再授权必须能恢复（额度轮次不被游标卡住）
+	if got := v.grant(src, rdpPort); got != rdpGrantCount {
+		t.Fatalf("二次 grant 应写 %d 条，实际 %d", rdpGrantCount, got)
 	}
-
-	// 换源端口 = 新五元组，额度已用完，必须丢弃
-	pass, drop = run(50001, 1)
-	t.Logf("换源端口 1 个 SYN：pass=%d drop=%d", pass, drop)
-	if pass != 0 || drop != 1 {
-		t.Errorf("新五元组应被丢弃，实际 pass=%d drop=%d", pass, drop)
-	}
-
-	// 把缓存改成已过期，同五元组也应重新要额度（额度已耗尽 → 丢弃）
-	key := bpf.SpaRdpKey{Ip: bpf.SpaAddr{V6: src}, Sport: 50000, Dport: 3389}
-	expired := bpf.SpaRdpEntry{ExpireNs: 1}
-	if err := objs.RdpFlowTable.Put(&key, &expired); err != nil {
-		t.Fatalf("改写 rdp_flow_table: %v", err)
-	}
-	pass, drop = run(50000, 1)
-	t.Logf("缓存过期后同五元组 1 个 SYN：pass=%d drop=%d", pass, drop)
-	if pass != 0 || drop != 1 {
-		t.Errorf("缓存过期后应要求重新授权，实际 pass=%d drop=%d", pass, drop)
-	}
-
-	// 重新授权后同五元组恢复
-	if got := v.grant(src, 3389); got != 1 {
-		t.Fatalf("二次 grant 应写 1 条，实际 %d", got)
-	}
-	pass, drop = run(50000, 2)
-	t.Logf("重新授权后同五元组 2 个 SYN：pass=%d drop=%d", pass, drop)
-	if pass != 2 || drop != 0 {
-		t.Errorf("重新授权后应全部放行，实际 pass=%d drop=%d", pass, drop)
+	pass, drop = run(3)
+	t.Logf("第 2 次 SPA 后连发 3 个 SYN：pass=%d drop=%d", pass, drop)
+	if pass != 3 || drop != 0 {
+		t.Errorf("二次授权后应全部放行，实际 pass=%d drop=%d", pass, drop)
 	}
 }

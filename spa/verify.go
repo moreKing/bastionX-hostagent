@@ -22,6 +22,12 @@ const (
 	// 只放 1 个 SYN 会让首屏之后的资源请求全被 XDP 丢掉。
 	// 用不掉的额度到期（allowSeconds）自动失效，不会长期敞口。
 	webGrantCount = 6
+
+	// rdpGrantCount rdp 端口一次 SPA 放行的 SYN 个数。
+	// mstsc 在建连阶段会连续发起多个 SYN（重传、协商失败重建），
+	// 只给 1 个会让连接刚起步就被 XDP 丢掉，所以按 web 的同一套逻辑
+	// 多给几次，用不完的到期自动失效。
+	rdpGrantCount = 10
 )
 
 // nonceCache 环形缓存，防重放。只放验签通过的目标事件。
@@ -52,19 +58,22 @@ func (c *nonceCache) check(nonce uint64) bool {
 }
 
 // buildQuota 计算每个受保护端口的放行额度（一次 SPA 放行几个 SYN）。
-// 只有受保护的端口才出现在结果里：web 端口给 webGrantCount，其余 1。
-// RDP 端口也是 1 —— 它连接阶段的多次 SYN 由 XDP 的五元组缓存接管，
-// 不靠额度堆（见 spa_xdp.c 的 rdp_flow_allow）。
-func buildQuota(ports, webPorts []uint16) map[uint16]int {
+// 只有受保护的端口才出现在结果里：web 端口 webGrantCount 个，rdp 端口
+// rdpGrantCount 个，其余 1 个。端口如果同时命中两类，取较大的那个。
+func buildQuota(ports, webPorts, rdpPorts []uint16) map[uint16]int {
 	quota := make(map[uint16]int, len(ports))
 	for _, p := range ports {
 		quota[p] = 1
 	}
-	for _, p := range webPorts {
-		if _, protected := quota[p]; protected {
-			quota[p] = webGrantCount
+	raise := func(list []uint16, n int) {
+		for _, p := range list {
+			if cur, protected := quota[p]; protected && cur < n {
+				quota[p] = n
+			}
 		}
 	}
+	raise(webPorts, webGrantCount)
+	raise(rdpPorts, rdpGrantCount)
 	return quota
 }
 
@@ -156,7 +165,8 @@ func (v *verifier) handleEvent(raw []byte) {
 // grant 按 FIFO 语义新增授权额度，返回实际写入的额度个数（0 表示失败）。
 //
 // 一个额度对应一个 SYN。web 端口一次写 webGrantCount 个（浏览器并发 6 条连接），
-// 其余端口 1 个。额度共用同一个过期时间，没被用掉的到期后由 XDP 跳过并失效。
+// rdp 端口写 rdpGrantCount 个（mstsc 建连阶段连发多个 SYN），其余端口 1 个。
+// 额度共用同一个过期时间，没被用掉的到期后由 XDP 跳过并失效。
 func (v *verifier) grant(ip [16]byte, port uint16) int {
 	fk := bpf.SpaFlowKey{Ip: bpf.SpaAddr{V6: ip}, Port: uint32(port)}
 

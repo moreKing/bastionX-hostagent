@@ -55,7 +55,11 @@ table inet bastionx-firewalld {
 `
 
 // 策略链：整链替换的对象。占位符顺序为
-// web:443、web:80、tui:22222、rdp:23389、input 的 ssh 规则、forward 的 4 条放通。
+// web:443、web:80、tui:22222、rdp:23389、input 的 ssh 规则、forward 的 4 个目标 IP。
+//
+// dnat 链的 dport 是「对外监听端口」（随 serviceConfig 变化），目标端口写死为容器端口；
+// forward 链看到的是 DNAT 之后的流量，匹配的是 DNAT 目标端口（即容器端口），
+// 因此同样写死——改对外映射端口时不能跟着变，否则 forward 匹配不到，流量被 policy drop。
 var bastionxFirewalldDefaultTemplate = `
 table inet bastionx-firewalld {
 	chain bastionx-dnat {
@@ -97,10 +101,10 @@ table inet bastionx-firewalld {
 		type filter hook forward priority 0; policy drop;
 		iifname != @bastionx-phys-if accept
 		ct state established,related accept
-		ip daddr %s tcp dport %d ip saddr vmap @web_policy
-		ip daddr %s tcp dport %d ip saddr vmap @web_policy
-		ip daddr %s tcp dport %d ip saddr vmap @ssh_proxy_policy
-		ip daddr %s tcp dport %d ip saddr vmap @rdp_proxy_policy
+		ip daddr %s tcp dport 443 ip saddr vmap @web_policy
+		ip daddr %s tcp dport 80 ip saddr vmap @web_policy
+		ip daddr %s tcp dport 22222 ip saddr vmap @ssh_proxy_policy
+		ip daddr %s tcp dport 23389 ip saddr vmap @rdp_proxy_policy
 	}
 }
 `

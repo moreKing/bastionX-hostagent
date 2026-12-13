@@ -165,6 +165,62 @@ func TestBuildPolicyReplaceScriptRejectsFixedChain(t *testing.T) {
 	}
 }
 
+// TestForwardPortsFollowTargetNotListen 锁定 forward 链的端口语义：
+// DNAT 改映射端口（webPort / sshProxyPort / rdpProxyPort 即对外监听端口）时，
+// forward 放通的是 DNAT 之后的目的端口（容器侧端口，写死在模板里），
+// 不能跟着对外监听端口一起变——否则映射端口一改，forward 匹配不到，
+// 流量被 policy drop，而「服务端口并没有改」。
+func TestForwardPortsFollowTargetNotListen(t *testing.T) {
+	setTestContainerIPs(t, map[string]string{
+		"bastionx-web":       "1.1.10.10",
+		"bastionx-tui-proxy": "1.1.10.12",
+		"bastionx-rdp-proxy": "1.1.10.13",
+	})
+
+	p := DefaultPolicy()
+	// 把三个对外映射端口全改成非常规值（模拟「提交修改映射端口」）
+	web, tui, rdp := 8443, 12222, 13389
+	p.ServiceConfig.WebPort = &web
+	p.ServiceConfig.SSHProxyPort = &tui
+	p.ServiceConfig.RDPProxyPort = &rdp
+
+	script := p.RenderScript()
+
+	// DNAT 侧要跟随映射端口
+	for _, want := range []string{
+		"tcp dport 8443 dnat ip to 1.1.10.10:443",
+		"tcp dport 12222 dnat ip to 1.1.10.12:22222",
+		"tcp dport 13389 dnat ip to 1.1.10.13:23389",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("DNAT 未跟随映射端口 %q:\n%s", want, script)
+		}
+	}
+
+	// forward 侧必须仍是容器端口
+	for _, want := range []string{
+		"ip daddr 1.1.10.10 tcp dport 443",
+		"ip daddr 1.1.10.10 tcp dport 80",
+		"ip daddr 1.1.10.12 tcp dport 22222",
+		"ip daddr 1.1.10.13 tcp dport 23389",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("forward 缺少容器端口放通 %q:\n%s", want, script)
+		}
+	}
+
+	// forward 不应出现对外监听端口（改映射端口不得污染 forward）
+	for _, bad := range []string{
+		"ip daddr 1.1.10.10 tcp dport 8443",
+		"ip daddr 1.1.10.12 tcp dport 12222",
+		"ip daddr 1.1.10.13 tcp dport 13389",
+	} {
+		if strings.Contains(script, bad) {
+			t.Errorf("forward 不应使用对外监听端口 %q:\n%s", bad, script)
+		}
+	}
+}
+
 // TestMapElementText 验证 map 元素从块文本里提取后能拼回合法的一行。
 func TestMapElementText(t *testing.T) {
 	body := `map web_policy {

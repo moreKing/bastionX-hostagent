@@ -293,10 +293,12 @@ func (p Policy) RenderScript() string {
 		sshProxyPort, tui,
 		rdpProxyPort, rdp,
 		inputRule,
-		server, webPort,
-		server, 80,
-		tui, sshProxyPort,
-		rdp, rdpProxyPort,
+		// forward 匹配 DNAT 之后的目的端口（容器端口，已在模板写死），
+		// 与对外监听端口无关：改映射端口时不能改这里
+		server,
+		server,
+		tui,
+		rdp,
 	)
 	script = injectAccessElements(script, sc)
 	// DNatPolicy：prerouting DNAT + forward 放通（否则 policy drop）

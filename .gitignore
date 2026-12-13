@@ -3,3 +3,4 @@ dist
 .mimocode
 .DS_Store
 __pycache__
+.workbuddy

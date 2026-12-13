@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"host-agent/cron"
@@ -10,6 +11,7 @@ import (
 	"host-agent/logger"
 	"host-agent/router"
 	"host-agent/spa"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -94,10 +96,22 @@ func main() {
 	// 事件流之外的兜底：周期核对容器 IP，事件丢失或事件流卡住时也能收敛 DNAT
 	hostinfo.StartDockerReconciler(ctx, 30*time.Second)
 
-	// 启动时绑定全部 Docker 网关 + 127.0.0.1，之后不随网络变化自动调整
-	logger.Info("HTTP 服务准备监听全部 Docker 网络与 127.0.0.1，端口: ", cfg.Agent.HTTPPort)
-	listener := newMultiNetListener(cfg.Agent.HTTPPort, r)
-	listener.Run(ctx)
+	// 监听 0.0.0.0；网络可达性由系统防火墙控制，不在服务内做多网卡/多网络绑定
+	addr := fmt.Sprintf("0.0.0.0:%d", cfg.Agent.HTTPPort)
+	logger.Info("HTTP 服务监听: ", addr)
+	srv := &http.Server{Addr: addr, Handler: r}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("HTTP 监听异常退出: ", err)
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("关闭 HTTP 服务失败: ", err)
+	}
 
 	logger.Info("服务已停止")
 }
